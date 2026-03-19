@@ -1,28 +1,41 @@
 @page "/todos"
 @rendermode InteractiveServer
 @inject TodoService TodoService
+@inject IJSRuntime JS
+@implements IDisposable
 
 <PageTitle>Mis Tareas</PageTitle>
 
-<h1>Mis Tareas</h1>
+<!-- Barra superior -->
+<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+    <h1 class="mb-0">Mis Tareas</h1>
+    <div class="d-flex gap-2">
+        <button class="btn btn-outline-secondary btn-sm" @onclick="ToggleDarkMode">
+            @(darkMode ? "☀️ Claro" : "🌙 Oscuro")
+        </button>
+        <button class="btn btn-outline-success btn-sm" @onclick="ExportCsv">⬇ Exportar CSV</button>
+        <button class="btn btn-primary btn-sm" @onclick="ShowAddForm">+ Nueva tarea</button>
+    </div>
+</div>
 
-<!-- Filtros -->
-<div class="filters mb-3 d-flex gap-2 flex-wrap align-items-center">
+<!-- Filtros y búsqueda -->
+<div class="d-flex gap-2 flex-wrap mb-3">
+    <input class="form-control" style="max-width:220px" placeholder="Buscar..." value="@search" @oninput="OnSearchChanged" />
     <select class="form-select w-auto" @bind="filterCategory" @bind:after="LoadTodos">
         <option value="Todas">Todas las categorías</option>
-        @foreach (var cat in categories)
-        {
-            <option value="@cat">@cat</option>
-        }
+        @foreach (var cat in categories) { <option value="@cat">@cat</option> }
     </select>
-
     <select class="form-select w-auto" @bind="filterCompleted" @bind:after="LoadTodos">
         <option value="">Todas</option>
         <option value="false">Pendientes</option>
         <option value="true">Completadas</option>
     </select>
-
-    <button class="btn btn-primary" @onclick="ShowAddForm">+ Nueva tarea</button>
+    <select class="form-select w-auto" @bind="sortBy" @bind:after="LoadTodos">
+        <option value="fecha">Ordenar: Fecha</option>
+        <option value="prioridad">Ordenar: Prioridad</option>
+        <option value="titulo">Ordenar: Título</option>
+        <option value="vencimiento">Ordenar: Vencimiento</option>
+    </select>
 </div>
 
 <!-- Formulario agregar/editar -->
@@ -33,20 +46,47 @@
             <h5 class="card-title">@(editingItem is null ? "Nueva tarea" : "Editar tarea")</h5>
             <EditForm Model="formItem" OnValidSubmit="SaveTodo">
                 <DataAnnotationsValidator />
-                <div class="mb-2">
-                    <label class="form-label">Título *</label>
-                    <InputText class="form-control" @bind-Value="formItem.Title" placeholder="¿Qué hay que hacer?" />
-                    <ValidationMessage For="() => formItem.Title" />
+                <div class="row g-2">
+                    <div class="col-md-6">
+                        <label class="form-label">Título *</label>
+                        <InputText class="form-control" @bind-Value="formItem.Title" placeholder="¿Qué hay que hacer?" />
+                        <ValidationMessage For="() => formItem.Title" />
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label">Categoría</label>
+                        <InputText class="form-control" @bind-Value="formItem.Category" placeholder="General" />
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label">Prioridad</label>
+                        <InputSelect class="form-select" @bind-Value="formItem.Priority">
+                            <option value="@Priority.Baja">Baja</option>
+                            <option value="@Priority.Media">Media</option>
+                            <option value="@Priority.Alta">Alta</option>
+                        </InputSelect>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label">Estado</label>
+                        <InputSelect class="form-select" @bind-Value="formItem.Status">
+                            <option value="@TodoStatus.New">New</option>
+                            <option value="@TodoStatus.InProgress">In Progress</option>
+                            <option value="@TodoStatus.Waiting">Waiting</option>
+                            <option value="@TodoStatus.Done">Done</option>
+                        </InputSelect>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label">Fecha límite</label>
+                        <InputDate class="form-control" @bind-Value="formItem.DueDate" />
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label">Fecha de ejecución <small class="text-muted">(tarea puntual)</small></label>
+                        <InputDate class="form-control" @bind-Value="formItem.ScheduledDate" />
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label">Descripción</label>
+                        <InputTextArea class="form-control" @bind-Value="formItem.Description" rows="2" />
+                    </div>
                 </div>
-                <div class="mb-2">
-                    <label class="form-label">Descripción</label>
-                    <InputTextArea class="form-control" @bind-Value="formItem.Description" rows="2" />
-                </div>
-                <div class="mb-3">
-                    <label class="form-label">Categoría</label>
-                    <InputText class="form-control" @bind-Value="formItem.Category" placeholder="General" />
-                </div>
-                <div class="d-flex gap-2">
+                <div class="d-flex gap-2 mt-3">
                     <button type="submit" class="btn btn-success">Guardar</button>
                     <button type="button" class="btn btn-secondary" @onclick="CancelForm">Cancelar</button>
                 </div>
@@ -62,34 +102,92 @@
 }
 else
 {
-    <div class="list-group">
+    <div id="todo-list">
         @foreach (var todo in todos)
         {
-            <div class="list-group-item d-flex align-items-start gap-3 @(todo.IsCompleted ? "list-group-item-secondary" : "")">
-                <input type="checkbox" class="form-check-input mt-1 flex-shrink-0"
-                       checked="@todo.IsCompleted"
-                       @onchange="() => ToggleTodo(todo.Id)" />
-                <div class="flex-grow-1">
-                    <div class="@(todo.IsCompleted ? "text-decoration-line-through text-muted" : "fw-semibold")">
-                        @todo.Title
+            var isOverdue = todo.DueDate.HasValue && !todo.IsCompleted && todo.DueDate.Value.Date < DateTime.Today;
+            <div class="card mb-2 @(isOverdue ? "border-danger" : "")" data-id="@todo.Id">
+                <div class="card-body py-2">
+                    <div class="d-flex align-items-start gap-2">
+                        <span class="drag-handle text-muted" style="cursor:grab;font-size:1.2rem;line-height:1.5">⠿</span>
+
+                        <!-- Status badge clickable -->
+                        <button class="btn btn-sm @StatusBtnClass(todo.Status) flex-shrink-0 px-2 py-0"
+                                style="font-size:0.72rem;min-width:82px"
+                                @onclick="() => CycleStatus(todo.Id)"
+                                title="Clic para cambiar estado">
+                            @StatusLabel(todo.Status)
+                        </button>
+
+                        <div class="flex-grow-1">
+                            <div class="d-flex align-items-center gap-2 flex-wrap">
+                                <span class="@(todo.IsCompleted ? "text-decoration-line-through text-muted" : "fw-semibold")">@todo.Title</span>
+                                <span class="badge @PriorityBadge(todo.Priority)">@todo.Priority</span>
+                                <span class="badge bg-info text-dark">@todo.Category</span>
+                                @if (todo.ScheduledDate.HasValue)
+                                {
+                                    <span class="badge bg-primary">📌 @todo.ScheduledDate.Value.ToString("dd/MM/yyyy")</span>
+                                }
+                                @if (todo.DueDate.HasValue)
+                                {
+                                    <span class="badge @(isOverdue ? "bg-danger" : "bg-secondary")">
+                                        📅 @todo.DueDate.Value.ToString("dd/MM/yyyy")@(isOverdue ? " ⚠" : "")
+                                    </span>
+                                }
+                                @if (todo.SubTasks.Count > 0)
+                                {
+                                    <small class="text-muted">✓ @todo.SubTasks.Count(s => s.IsCompleted)/@todo.SubTasks.Count</small>
+                                }
+                            </div>
+                            @if (!string.IsNullOrEmpty(todo.Description))
+                            {
+                                <small class="text-muted d-block">@todo.Description</small>
+                            }
+
+                            <!-- Subtareas -->
+                            @if (expandedId == todo.Id)
+                            {
+                                <div class="mt-2 ps-2 border-start">
+                                    <div id="subtask-list-@todo.Id">
+                                        @foreach (var sub in todo.SubTasks)
+                                        {
+                                            <div class="d-flex align-items-center gap-2 mb-1" data-id="@sub.Id">
+                                                <span class="drag-handle text-muted" style="cursor:grab;font-size:0.9rem">⠿</span>
+                                                <button class="btn btn-sm @StatusBtnClass(sub.Status) px-1 py-0"
+                                                        style="font-size:0.65rem;min-width:72px"
+                                                        @onclick="() => CycleSubTaskStatus(sub.Id)">
+                                                    @StatusLabel(sub.Status)
+                                                </button>
+                                                <span class="@(sub.IsCompleted ? "text-decoration-line-through text-muted" : "") flex-grow-1">@sub.Title</span>
+                                                <button class="btn btn-link btn-sm text-danger p-0 ms-auto" @onclick="() => DeleteSubTask(sub.Id)">✕</button>
+                                            </div>
+                                        }
+                                    </div>
+                                    <div class="d-flex gap-2 mt-1">
+                                        <input class="form-control form-control-sm" placeholder="Nueva subtarea..."
+                                               @bind="newSubTaskTitle" @bind:event="oninput"
+                                               @onkeyup="e => OnSubTaskKeyUp(e, todo.Id)" />
+                                        <button class="btn btn-sm btn-outline-primary" @onclick="() => AddSubTask(todo.Id)">+</button>
+                                    </div>
+                                </div>
+                            }
+                        </div>
+
+                        <div class="d-flex gap-1 flex-shrink-0">
+                            <button class="btn btn-sm btn-outline-secondary" @onclick="() => ToggleExpand(todo.Id)">
+                                @(expandedId == todo.Id ? "▲" : "▼")
+                            </button>
+                            <button class="btn btn-sm btn-outline-primary" @onclick="() => EditTodo(todo)">✏</button>
+                            <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteTodo(todo.Id)">🗑</button>
+                        </div>
                     </div>
-                    @if (!string.IsNullOrEmpty(todo.Description))
-                    {
-                        <small class="text-muted">@todo.Description</small>
-                    }
-                    <div class="mt-1">
-                        <span class="badge bg-info text-dark">@todo.Category</span>
-                        <small class="text-muted ms-2">@todo.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</small>
-                    </div>
-                </div>
-                <div class="d-flex gap-1 flex-shrink-0">
-                    <button class="btn btn-sm btn-outline-primary" @onclick="() => EditTodo(todo)">Editar</button>
-                    <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteTodo(todo.Id)">Borrar</button>
                 </div>
             </div>
         }
     </div>
-    <p class="mt-2 text-muted small">@todos.Count(t => !t.IsCompleted) pendiente(s) · @todos.Count(t => t.IsCompleted) completada(s)</p>
+    <p class="mt-2 text-muted small">
+        @todos.Count(t => !t.IsCompleted) pendiente(s) · @todos.Count(t => t.IsCompleted) completada(s)
+    </p>
 }
 
 @code {
@@ -97,68 +195,149 @@ else
     private List<string> categories = [];
     private string filterCategory = "Todas";
     private string filterCompleted = "";
+    private string sortBy = "fecha";
+    private string search = "";
     private bool showForm = false;
     private TodoItem? editingItem;
     private TodoItem formItem = new();
+    private int? expandedId;
+    private string newSubTaskTitle = "";
+    private bool darkMode = false;
+    private DotNetObjectReference<Todos>? dotnetRef;
+    private System.Timers.Timer? searchTimer;
 
-    protected override async Task OnInitializedAsync() => await LoadTodos();
+    protected override async Task OnInitializedAsync()
+    {
+        dotnetRef = DotNetObjectReference.Create(this);
+        await LoadTodos();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            darkMode = await JS.InvokeAsync<bool>("getDarkModePreference");
+            await JS.InvokeVoidAsync("setDarkMode", darkMode);
+            StateHasChanged();
+        }
+        await JS.InvokeVoidAsync("initSortable", "todo-list", dotnetRef, "UpdateOrder");
+        if (expandedId.HasValue)
+            await JS.InvokeVoidAsync("initSortable", $"subtask-list-{expandedId}", dotnetRef, "UpdateSubTaskOrder");
+    }
 
     private async Task LoadTodos()
     {
         categories = await TodoService.GetCategoriesAsync();
-        bool? completed = filterCompleted switch
-        {
-            "true" => true,
-            "false" => false,
-            _ => null
-        };
-        todos = await TodoService.GetAllAsync(filterCategory, completed);
+        bool? completed = filterCompleted switch { "true" => true, "false" => false, _ => null };
+        todos = await TodoService.GetAllAsync(filterCategory, completed, search, sortBy);
     }
 
-    private void ShowAddForm()
+    private void OnSearchChanged(ChangeEventArgs e)
     {
-        editingItem = null;
-        formItem = new TodoItem();
-        showForm = true;
+        search = e.Value?.ToString() ?? "";
+        searchTimer?.Stop();
+        searchTimer?.Dispose();
+        searchTimer = new System.Timers.Timer(300);
+        searchTimer.Elapsed += async (_, _) =>
+        {
+            searchTimer?.Dispose();
+            await InvokeAsync(async () => { await LoadTodos(); StateHasChanged(); });
+        };
+        searchTimer.AutoReset = false;
+        searchTimer.Start();
     }
+
+    private void ShowAddForm() { editingItem = null; formItem = new TodoItem(); showForm = true; }
 
     private void EditTodo(TodoItem item)
     {
         editingItem = item;
         formItem = new TodoItem
         {
-            Id = item.Id,
-            Title = item.Title,
-            Description = item.Description,
-            Category = item.Category,
-            IsCompleted = item.IsCompleted,
-            CreatedAt = item.CreatedAt
+            Id = item.Id, Title = item.Title, Description = item.Description,
+            Category = item.Category, Status = item.Status,
+            CreatedAt = item.CreatedAt, DueDate = item.DueDate,
+            ScheduledDate = item.ScheduledDate,
+            Priority = item.Priority, SortOrder = item.SortOrder
         };
         showForm = true;
     }
 
     private async Task SaveTodo()
     {
-        if (editingItem is null)
-            await TodoService.CreateAsync(formItem);
-        else
-            await TodoService.UpdateAsync(formItem);
-
+        if (editingItem is null) await TodoService.CreateAsync(formItem);
+        else await TodoService.UpdateAsync(formItem);
         showForm = false;
         await LoadTodos();
     }
 
-    private async Task DeleteTodo(int id)
+    private async Task DeleteTodo(int id) { await TodoService.DeleteAsync(id); await LoadTodos(); }
+
+    private async Task CycleStatus(int id) { await TodoService.CycleStatusAsync(id); await LoadTodos(); }
+
+    private void ToggleExpand(int id) { expandedId = expandedId == id ? null : id; newSubTaskTitle = ""; }
+
+    private async Task AddSubTask(int todoId)
     {
-        await TodoService.DeleteAsync(id);
+        if (string.IsNullOrWhiteSpace(newSubTaskTitle)) return;
+        await TodoService.AddSubTaskAsync(todoId, newSubTaskTitle.Trim());
+        newSubTaskTitle = "";
         await LoadTodos();
     }
 
-    private async Task ToggleTodo(int id)
+    private async Task CycleSubTaskStatus(int subId) { await TodoService.CycleSubTaskStatusAsync(subId); await LoadTodos(); }
+
+    private async Task DeleteSubTask(int subId) { await TodoService.DeleteSubTaskAsync(subId); await LoadTodos(); }
+
+    private async Task OnSubTaskKeyUp(KeyboardEventArgs e, int todoId)
     {
-        await TodoService.ToggleCompletedAsync(id);
-        await LoadTodos();
+        if (e.Key == "Enter") await AddSubTask(todoId);
+    }
+
+    [JSInvokable]
+    public async Task UpdateOrder(List<int> ids) { await TodoService.UpdateOrderAsync(ids); await LoadTodos(); StateHasChanged(); }
+
+    [JSInvokable]
+    public async Task UpdateSubTaskOrder(List<int> ids) { await TodoService.UpdateSubTaskOrderAsync(ids); await LoadTodos(); StateHasChanged(); }
+
+    private async Task ToggleDarkMode()
+    {
+        darkMode = !darkMode;
+        await JS.InvokeVoidAsync("setDarkMode", darkMode);
+    }
+
+    private async Task ExportCsv()
+    {
+        var csv = await TodoService.ExportToCsvAsync();
+        await JS.InvokeVoidAsync("downloadFile", $"tareas_{DateTime.Today:yyyyMMdd}.csv", csv);
     }
 
     private void CancelForm() => showForm = false;
+
+    private static string StatusLabel(TodoStatus s) => s switch
+    {
+        TodoStatus.New        => "● New",
+        TodoStatus.InProgress => "▶ In Progress",
+        TodoStatus.Waiting    => "⏸ Waiting",
+        TodoStatus.Done       => "✓ Done",
+        _                     => s.ToString()
+    };
+
+    private static string StatusBtnClass(TodoStatus s) => s switch
+    {
+        TodoStatus.New        => "btn-outline-secondary",
+        TodoStatus.InProgress => "btn-primary",
+        TodoStatus.Waiting    => "btn-warning",
+        TodoStatus.Done       => "btn-success",
+        _                     => "btn-outline-secondary"
+    };
+
+    private static string PriorityBadge(Priority p) => p switch
+    {
+        Priority.Alta  => "bg-danger",
+        Priority.Media => "bg-warning text-dark",
+        _              => "bg-secondary"
+    };
+
+    public void Dispose() { dotnetRef?.Dispose(); searchTimer?.Dispose(); }
 }

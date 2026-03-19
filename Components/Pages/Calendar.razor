@@ -1,0 +1,153 @@
+@page "/calendar"
+@rendermode InteractiveServer
+@inject TodoService TodoService
+@inject IJSRuntime JS
+
+<PageTitle>Calendario</PageTitle>
+
+<div class="cal-header mb-4">
+    <button class="btn btn-outline-secondary btn-sm nav-btn" @onclick="PrevMonth">&#8592;</button>
+    <h1 class="mb-0">@currentDate.ToString("MMMM yyyy", new System.Globalization.CultureInfo("es-ES"))</h1>
+    <button class="btn btn-outline-secondary btn-sm nav-btn" @onclick="NextMonth">&#8594;</button>
+</div>
+
+<!-- Leyenda de prioridades -->
+<div class="d-flex gap-3 mb-3 flex-wrap">
+    <span class="legend-item"><span class="legend-dot priority-alta"></span> Alta</span>
+    <span class="legend-item"><span class="legend-dot priority-media"></span> Media</span>
+    <span class="legend-item"><span class="legend-dot priority-baja"></span> Baja</span>
+    <span class="legend-item"><span class="legend-dot due-dot"></span> Vence hoy</span>
+    <span class="legend-item"><span class="legend-dot overdue-dot"></span> Vencida</span>
+</div>
+
+<div class="calendar-grid">
+    @foreach (var label in dayLabels)
+    {
+        <div class="cal-day-label">@label</div>
+    }
+
+    @for (int i = 0; i < firstDayOffset; i++)
+    {
+        <div class="cal-cell empty"></div>
+    }
+
+    @for (int d = 1; d <= daysInMonth; d++)
+    {
+        var date = new DateTime(currentDate.Year, currentDate.Month, d);
+        var dayTasks = GetTasksForDay(date);
+        var isToday = date.Date == DateTime.Today;
+        var isPast = date.Date < DateTime.Today;
+
+        <div class="cal-cell @(isToday ? "is-today" : "") @(isPast && !isToday ? "is-past" : "")">
+            <div class="cal-day-number @(isToday ? "today-badge" : "")">@d</div>
+
+            @foreach (var task in dayTasks.Take(4))
+            {
+                var isDueDay = task.DueDate!.Value.Date == date.Date;
+                var isOverdue = isDueDay && date.Date < DateTime.Today && !task.IsCompleted;
+                var cssClass = isOverdue ? "task-pill overdue" : isDueDay ? "task-pill due-day" : "task-pill";
+
+                var tooltip = task.Title + " — " + PriorityLabel(task.Priority) + (isDueDay ? " · Fecha límite" : "");
+                <div class="@cssClass" style="@GetTaskStyle(task.Id)" title="@tooltip">
+                    @if (isDueDay)
+                    {
+                        <span class="due-flag">⚑</span>
+                    }
+                    <span class="task-text">@(task.Title.Length > 18 ? task.Title[..18] + "…" : task.Title)</span>
+                    @if (task.IsCompleted)
+                    {
+                        <span class="done-check">✓</span>
+                    }
+                </div>
+            }
+
+            @if (dayTasks.Count > 4)
+            {
+                <div class="task-more">+@(dayTasks.Count - 4) más</div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private static readonly string[] dayLabels = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
+
+    private DateTime currentDate = new(DateTime.Today.Year, DateTime.Today.Month, 1);
+    private List<TodoItem> tasks = [];
+    private int daysInMonth;
+    private int firstDayOffset;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadTasks();
+        UpdateCalendar();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            // Aplicar dark mode guardado en localStorage
+            var dark = await JS.InvokeAsync<bool>("getDarkModePreference");
+            await JS.InvokeVoidAsync("setDarkMode", dark);
+        }
+    }
+
+    private async Task LoadTasks()
+    {
+        tasks = await TodoService.GetTasksWithDueDatesAsync();
+    }
+
+    private void UpdateCalendar()
+    {
+        daysInMonth = DateTime.DaysInMonth(currentDate.Year, currentDate.Month);
+        var firstDay = new DateTime(currentDate.Year, currentDate.Month, 1).DayOfWeek;
+        firstDayOffset = ((int)firstDay + 6) % 7; // lunes = 0
+    }
+
+    // Lógica de aparición en el calendario:
+    // - Si tiene ScheduledDate → solo aparece ese día exacto (tarea puntual)
+    // - Si tiene DueDate → aparece todos los días desde su creación hasta el vencimiento
+    private List<TodoItem> GetTasksForDay(DateTime date)
+    {
+        return tasks
+            .Where(t =>
+                (t.ScheduledDate.HasValue && t.ScheduledDate.Value.Date == date.Date) ||
+                (!t.ScheduledDate.HasValue && t.DueDate.HasValue &&
+                 t.CreatedAt.Date <= date.Date && t.DueDate.Value.Date >= date.Date))
+            .OrderBy(t => t.ScheduledDate ?? t.DueDate)
+            .ThenByDescending(t => t.Priority)
+            .ToList();
+    }
+
+    private static bool IsScheduledTask(TodoItem t) => t.ScheduledDate.HasValue;
+
+    private async Task PrevMonth()
+    {
+        currentDate = currentDate.AddMonths(-1);
+        UpdateCalendar();
+        await LoadTasks();
+    }
+
+    private async Task NextMonth()
+    {
+        currentDate = currentDate.AddMonths(1);
+        UpdateCalendar();
+        await LoadTasks();
+    }
+
+    private static readonly int[] Hues = [230, 330, 40, 160, 200, 270, 10, 175, 290, 50, 120, 20];
+
+    private static string GetTaskStyle(int taskId)
+    {
+        var hue = Hues[Math.Abs(taskId) % Hues.Length];
+        return $"--task-hue:{hue}";
+    }
+
+    private static string PriorityLabel(Priority p) => p switch
+    {
+        Priority.Alta  => "Alta",
+        Priority.Media => "Media",
+        _              => "Baja"
+    };
+}

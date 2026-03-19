@@ -20,6 +20,19 @@ using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     db.Database.EnsureCreated();
+
+    // Migraciones incrementales (seguras: fallan silenciosamente si ya existen)
+    var migrations = new[]
+    {
+        "ALTER TABLE \"TodoItems\" ADD COLUMN \"Status\" INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE \"TodoItems\" ADD COLUMN \"ScheduledDate\" TEXT NULL",
+        "ALTER TABLE \"SubTasks\" ADD COLUMN \"Status\" INTEGER NOT NULL DEFAULT 0",
+        // Migrar tareas ya completadas (IsCompleted=1) a Status=Done(3)
+        "UPDATE \"TodoItems\" SET \"Status\" = 3 WHERE \"IsCompleted\" = 1",
+        "UPDATE \"SubTasks\" SET \"Status\" = 3 WHERE \"IsCompleted\" = 1",
+    };
+    foreach (var sql in migrations)
+        try { db.Database.ExecuteSqlRaw(sql); } catch { /* columna ya existe */ }
 }
 
 if (!app.Environment.IsDevelopment())
