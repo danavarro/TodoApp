@@ -1,0 +1,164 @@
+@page "/todos"
+@rendermode InteractiveServer
+@inject TodoService TodoService
+
+<PageTitle>Mis Tareas</PageTitle>
+
+<h1>Mis Tareas</h1>
+
+<!-- Filtros -->
+<div class="filters mb-3 d-flex gap-2 flex-wrap align-items-center">
+    <select class="form-select w-auto" @bind="filterCategory" @bind:after="LoadTodos">
+        <option value="Todas">Todas las categorías</option>
+        @foreach (var cat in categories)
+        {
+            <option value="@cat">@cat</option>
+        }
+    </select>
+
+    <select class="form-select w-auto" @bind="filterCompleted" @bind:after="LoadTodos">
+        <option value="">Todas</option>
+        <option value="false">Pendientes</option>
+        <option value="true">Completadas</option>
+    </select>
+
+    <button class="btn btn-primary" @onclick="ShowAddForm">+ Nueva tarea</button>
+</div>
+
+<!-- Formulario agregar/editar -->
+@if (showForm)
+{
+    <div class="card mb-4">
+        <div class="card-body">
+            <h5 class="card-title">@(editingItem is null ? "Nueva tarea" : "Editar tarea")</h5>
+            <EditForm Model="formItem" OnValidSubmit="SaveTodo">
+                <DataAnnotationsValidator />
+                <div class="mb-2">
+                    <label class="form-label">Título *</label>
+                    <InputText class="form-control" @bind-Value="formItem.Title" placeholder="¿Qué hay que hacer?" />
+                    <ValidationMessage For="() => formItem.Title" />
+                </div>
+                <div class="mb-2">
+                    <label class="form-label">Descripción</label>
+                    <InputTextArea class="form-control" @bind-Value="formItem.Description" rows="2" />
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">Categoría</label>
+                    <InputText class="form-control" @bind-Value="formItem.Category" placeholder="General" />
+                </div>
+                <div class="d-flex gap-2">
+                    <button type="submit" class="btn btn-success">Guardar</button>
+                    <button type="button" class="btn btn-secondary" @onclick="CancelForm">Cancelar</button>
+                </div>
+            </EditForm>
+        </div>
+    </div>
+}
+
+<!-- Lista de tareas -->
+@if (todos.Count == 0)
+{
+    <p class="text-muted">No hay tareas. ¡Añade una!</p>
+}
+else
+{
+    <div class="list-group">
+        @foreach (var todo in todos)
+        {
+            <div class="list-group-item d-flex align-items-start gap-3 @(todo.IsCompleted ? "list-group-item-secondary" : "")">
+                <input type="checkbox" class="form-check-input mt-1 flex-shrink-0"
+                       checked="@todo.IsCompleted"
+                       @onchange="() => ToggleTodo(todo.Id)" />
+                <div class="flex-grow-1">
+                    <div class="@(todo.IsCompleted ? "text-decoration-line-through text-muted" : "fw-semibold")">
+                        @todo.Title
+                    </div>
+                    @if (!string.IsNullOrEmpty(todo.Description))
+                    {
+                        <small class="text-muted">@todo.Description</small>
+                    }
+                    <div class="mt-1">
+                        <span class="badge bg-info text-dark">@todo.Category</span>
+                        <small class="text-muted ms-2">@todo.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</small>
+                    </div>
+                </div>
+                <div class="d-flex gap-1 flex-shrink-0">
+                    <button class="btn btn-sm btn-outline-primary" @onclick="() => EditTodo(todo)">Editar</button>
+                    <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteTodo(todo.Id)">Borrar</button>
+                </div>
+            </div>
+        }
+    </div>
+    <p class="mt-2 text-muted small">@todos.Count(t => !t.IsCompleted) pendiente(s) · @todos.Count(t => t.IsCompleted) completada(s)</p>
+}
+
+@code {
+    private List<TodoItem> todos = [];
+    private List<string> categories = [];
+    private string filterCategory = "Todas";
+    private string filterCompleted = "";
+    private bool showForm = false;
+    private TodoItem? editingItem;
+    private TodoItem formItem = new();
+
+    protected override async Task OnInitializedAsync() => await LoadTodos();
+
+    private async Task LoadTodos()
+    {
+        categories = await TodoService.GetCategoriesAsync();
+        bool? completed = filterCompleted switch
+        {
+            "true" => true,
+            "false" => false,
+            _ => null
+        };
+        todos = await TodoService.GetAllAsync(filterCategory, completed);
+    }
+
+    private void ShowAddForm()
+    {
+        editingItem = null;
+        formItem = new TodoItem();
+        showForm = true;
+    }
+
+    private void EditTodo(TodoItem item)
+    {
+        editingItem = item;
+        formItem = new TodoItem
+        {
+            Id = item.Id,
+            Title = item.Title,
+            Description = item.Description,
+            Category = item.Category,
+            IsCompleted = item.IsCompleted,
+            CreatedAt = item.CreatedAt
+        };
+        showForm = true;
+    }
+
+    private async Task SaveTodo()
+    {
+        if (editingItem is null)
+            await TodoService.CreateAsync(formItem);
+        else
+            await TodoService.UpdateAsync(formItem);
+
+        showForm = false;
+        await LoadTodos();
+    }
+
+    private async Task DeleteTodo(int id)
+    {
+        await TodoService.DeleteAsync(id);
+        await LoadTodos();
+    }
+
+    private async Task ToggleTodo(int id)
+    {
+        await TodoService.ToggleCompletedAsync(id);
+        await LoadTodos();
+    }
+
+    private void CancelForm() => showForm = false;
+}
